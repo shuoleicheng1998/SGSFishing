@@ -749,12 +749,15 @@ def test_bamboo_daily():
     runner._sleep = lambda seconds: runner._check()
     check('竹筹完整回放', runner.run() == 'bamboo_done' and all(s['status'] == 'done' for s in runner.steps)
           and any('300' in msg for msg in logs), str(logs))
-    # drag 有随机角度偏移，仅核对两次上滑的纵向轨迹。
+    # drag 有 ±3° 随机角度偏移，核对确实发生了两次从下往上的滑动。
     move_y = [struct.unpack_from('>BBqii', packet)[-1] for packet in client.parent.control_socket.chunks
               if packet[0] == const.TYPE_INJECT_TOUCH_EVENT and packet[1] == const.ACTION_MOVE]
     start_y, distance = round(.72*v.h), round(.32*v.h)
-    expected_y = [start_y-i for i in range(1, distance+1)]
-    check('统一领奖上滑翻页并再次上滑确认到底', move_y == expected_y*2)
+    starts = [i for i, y in enumerate(move_y) if i == 0 or y > move_y[i - 1]]
+    segs = [move_y[a:b] for a, b in zip(starts, starts[1:] + [len(move_y)])]
+    check('统一领奖上滑翻页并再次上滑确认到底',
+          len(segs) == 2 and all(distance - 2 <= len(s) <= distance + 1 and s[0] <= start_y and s[-1] <= start_y - distance + 2 for s in segs),
+          f'segs={[(len(s), s[0], s[-1]) for s in segs]}')
 
     client = FakeClient((800, 450))
     source = Replay('hub match3_page1 match3_board match3_board')

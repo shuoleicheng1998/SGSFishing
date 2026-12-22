@@ -309,7 +309,9 @@ class BambooDailyRunner:
         self._sleep(.35)
 
     def _back(self, f):
-        self._button(f, 'btn_back', BACK, .53)
+        point = self.vision.match(f, 'btn_back', BACK, .45)[1] or (.964 * self.vision.w, .060 * self.vision.h)
+        self._click(point)
+        self._sleep(.35)
 
     def _hub(self):
         self.phase = ('hub', '等待闲趣百市')
@@ -421,7 +423,7 @@ class BambooDailyRunner:
         prev = (.06, .35, .16, .58)
         for page in range(11):
             arrow = v.match(f, 'match3_prev', prev)[1]
-            level = v.match(f, 'match3_level1', area, .90)[1]
+            level = v.match(f, 'match3_level1', area, .80)[1]
             if level and not arrow:
                 self._click(level)
                 self._sleep(.55)

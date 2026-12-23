@@ -9,7 +9,7 @@
 ## 目录结构
 
 ```text
-SGSFishing/
+sgs-helper/
 ├── windows/                 # Windows 桌面端（V2.0.0）：多模拟器直采 + 多模块桌面界面 + 混淆打包脚本
 └── .github/workflows/       # Windows 离线自检与 PyInstaller 打包 CI
 ```

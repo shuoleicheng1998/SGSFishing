@@ -61,6 +61,70 @@ def find_best_match3_move(board):
     return move
 
 
+class CakeDropTracker:
+    def __init__(self, lead=.08):
+        self.lead = lead
+        self.reset()
+
+    def reset(self):
+        self.kind = None
+        self.track = []
+        self.last_vx = None
+        self.prev_pred = None
+
+    def update(self, t, kind, x, width):
+        """按采集时间和相对横坐标估速，裁切帧只沿用已有速度。"""
+        if kind == 'unknown':
+            self.reset()
+            return None
+        if kind != self.kind:
+            self.reset()
+            self.kind = kind
+        if self.track and t - self.track[-1][0] > .25:
+            self.track = []
+            self.last_vx = self.prev_pred = None
+        clipped = x - width / 2 <= .305 or x + width / 2 >= .755
+        if clipped:
+            return self.last_vx
+        if not self.track or t > self.track[-1][0]:
+            if len(self.track) >= 2:
+                prev_dx = self.track[-1][1] - self.track[-2][1]
+                cur_dx = x - self.track[-1][1]
+                if prev_dx * cur_dx < 0 and abs(cur_dx) >= .004:
+                    self.track = [self.track[-1]]
+                    self.last_vx = self.prev_pred = None
+            self.track.append((t, x))
+            self.track = self.track[-5:]
+        if len(self.track) < 2:
+            return None
+        dt = self.track[-1][0] - self.track[0][0]
+        if dt < .025:
+            return None
+        raw = max(-1.5, min(1.5, (self.track[-1][1] - self.track[0][1]) / dt))
+        vx = raw
+        if self.last_vx is not None and self.last_vx * raw > 0:
+            vx = .4 * self.last_vx + .6 * raw
+        self.last_vx = vx
+        return vx
+
+    def good_drop_delay(self, x, vx, center):
+        """返回投放前等待秒数，None 表示继续观测。"""
+        if vx is None:
+            self.prev_pred = None
+            return None
+        x_pred = x + vx * self.lead
+        prev_pred, self.prev_pred = self.prev_pred, x_pred
+        if abs(vx) < .03:
+            return 0.0 if abs(x_pred - center) <= .008 else None
+        if (prev_pred is not None and (prev_pred - center) * (x_pred - center) <= 0
+                and abs(x_pred - center) <= .04):
+            return 0.0
+        if abs(x_pred - center) <= .008:
+            return 0.0
+        eta = (center - x) / vx - self.lead
+        return eta if 0 < eta <= .045 else None
+
+
 class BambooVision:
     match3_cell_rel = staticmethod(match3_cell_rel)
     has_match3_lines = staticmethod(has_match3_lines)
@@ -129,7 +193,10 @@ class BambooVision:
         return not self.is_reward_popup(f) and self.match(f, 'hub_title', (0, 0, .25, .14), .68)[1] is not None
 
     def is_cake_over(self, f):
-        return self.match(f, 'cake_game_over', (.24, .18, .76, .5))[1] is not None
+        return self.match(f, 'cake_game_over', (.20, .15, .80, .55), .62)[1] is not None
+
+    def is_cake_mode(self, f):
+        return self.match(f, 'cake_normal_mode', (.52, .62, .77, .84))[1] is not None
 
     def is_cake_playing(self, f):
         return not self.is_cake_over(f) and self.match(f, 'cake_catch_btn', CATCH)[1] is not None
@@ -242,6 +309,7 @@ class BambooDailyRunner:
         self.steps = [dict(key=k, label=name, detail='', status='pending' if settings['bamboo_'+k] else 'skipped')
                       for k, name in TASKS]
         self.version = -1
+        self._cached_hub = None
         self.frame_time = perf_counter()
 
     def snapshot(self):
@@ -315,6 +383,9 @@ class BambooDailyRunner:
 
     def _hub(self):
         self.phase = ('hub', '等待闲趣百市')
+        if self._cached_hub is not None:
+            f, self._cached_hub = self._cached_hub, None
+            return f
         return self._wait(self.vision.is_hub, '请停在闲趣百市并关闭弹窗')
 
     def _claim_rewards(self, f):
@@ -366,7 +437,8 @@ class BambooDailyRunner:
             self._button(f, key, roi)
         f = self._wait(lambda frame: v.is_cake_over(frame) or v.is_cake_playing(frame), '未进入游戏，可能次数不足')
         start = progress = perf_counter()
-        previous = released = None
+        tracker = CakeDropTracker()
+        released = no_catch_since = None
         fast = False
         streak = 0
         high = -1
@@ -377,8 +449,13 @@ class BambooDailyRunner:
             catch = v.match(f, 'cake_catch_btn', CATCH)[1]
             if not catch:
                 streak = 0
+                if no_catch_since is None:
+                    no_catch_since = now
+                if now - no_catch_since >= 3.0 and (v.is_hub(f) or v.is_cake_mode(f)):
+                    break
                 f = self._frame()
                 continue
+            no_catch_since = None
             score = v.read_cake_score(f)
             if score is not None and high < score <= 3000:
                 high, progress = score, now
@@ -389,33 +466,64 @@ class BambooDailyRunner:
             self.phase = ('cake', '加速结算' if fast else f'叠蛋糕 · {max(high, 0)} / 300 分')
             kind, x, width = v.detect_cake_hook(f)
             if kind == 'unknown':
-                previous = None
+                tracker.reset()
                 if released and now-released[0] > .25:
                     released = None
                 f = self._frame()
                 continue
-            vx = 0
-            if previous and previous[0] == kind and self.frame_time > previous[2]:
-                vx = (x-previous[1])/(self.frame_time-previous[2])
-            previous = kind, x, self.frame_time
-            if released and now-released[0] >= .65 and (kind != released[1] or abs(x-released[2]) > .08):
-                released = None
+            vx = tracker.update(self.frame_time, kind, x, width)
+            if released:
+                cooldown = .65 if fast or released[1] in ('bad', 'bomb') else .85
+                if now - released[0] >= cooldown and (kind != released[1] or abs(x-released[2]) > .08):
+                    released = None
             if released is None:
                 center, left, right = v.detect_cake_tower_x(f)
-                outside = x < left-width*.65 or x > right+width*.65
+                outside = x < left-width*.50 or x > right+width*.50
                 if fast or kind in ('bad', 'bomb'):
                     # 靠边时物品会被识别区裁切，转向前在安全外侧释放。
-                    drop = outside and (x < .30 or x > .70 or (x-center)*vx <= 0)
+                    v_eff = vx or 0.0
+                    drop = outside and (x < .32 or x > .68 or (x-center)*v_eff <= 0)
+                    if not drop and fast and now - progress > 4.0 and abs(x-center) > .12:
+                        drop = True
+                    if drop:
+                        self._click(catch)
+                        if fast:
+                            progress = now
+                        released = now, kind, x
+                        tracker.reset()
                 else:
-                    drop = abs(x + vx*.08 - center) <= .025
-                if drop:
-                    self._click(catch)
-                    if fast:
-                        progress = now
-                    released = now, kind, x
+                    delay = tracker.good_drop_delay(x, vx, center)
+                    if delay is not None:
+                        if delay > 0:
+                            self._sleep(delay)
+                        self._click(catch)
+                        released = perf_counter(), kind, x
+                        tracker.reset()
             f = self._frame()
-        self._back(f)
+        self._exit_cake(f)
         return fast
+
+    def _exit_cake(self, f):
+        v = self.vision
+        if v.is_hub(f):
+            self._cached_hub = f
+            return
+        if v.is_cake_over(f):
+            self._sleep(.5)
+            self._back(f)
+        elif v.is_cake_mode(f) or v.match(f, 'cake_continue', (.37, .68, .63, .9))[1]:
+            self._back(f)
+        for _ in range(6):
+            f = self._frame()
+            if v.is_hub(f):
+                self._cached_hub = f
+                return
+            known = (v.is_cake_over(f) or v.is_cake_mode(f)
+                     or v.match(f, 'cake_continue', (.37, .68, .63, .9))[1])
+            self._sleep(.35)
+            if known:
+                self._back(f)
+        raise TimeoutError('节节糕升结算后未能返回闲趣百市')
 
     def _select_level(self, f):
         v = self.vision
@@ -507,7 +615,7 @@ class BambooDailyRunner:
                 return
             if not (v.is_reward_popup(f) or v.is_match3_victory(f) or v.is_match3_select(f)
                     or v.is_cake_over(f) or v.is_cake_playing(f)
-                    or v.match(f, 'cake_normal_mode', (.52, .62, .77, .84))[1]
+                    or v.is_cake_mode(f)
                     or v.match(f, 'cake_continue', (.37, .68, .63, .9))[1]):
                 board = v.read_match3_board(f)
                 if not board or has_match3_lines(board):

@@ -164,9 +164,10 @@ class TensionController:
     def on_frame(self, t, force):
         """每处理完一帧调用一次"""
         force = float(force)
-        # 收鱼过场动画时张力条消失，露出明亮天空会单帧跳到 1.00：不计入真实峰值与学习
+        # 收鱼过场动画时张力条消失，露出明亮天空会单帧跳到 1.00：不计入真实峰值与学习，但短暂停手防真实冲顶时继续补点
         if self.frames and force >= 0.99 and self.frames[-1][1] < 0.90:
             self.disturb_t = t
+            self._surge_until = max(self._surge_until, t + 0.14)
             return
         # 逼近上限时发生单帧骤升（如鱼突然发力外拉）：短暂冷静 0.14s，防止叠加点击冲破断线
         if self.frames and (force - self.frames[-1][1]) > 0.12 and force >= min(self.ceiling - 0.04, 0.90):
@@ -264,6 +265,11 @@ class TensionController:
             self.first_click = now
             self.first_force = self.frames[-1][1]
             self.min_force = self.first_force
+
+    def on_burst(self, now, hold=0.20):
+        """爆发上滑（直接操作收线键）后短暂冷静并标记扰动，避免上滑与补点叠加冲顶"""
+        self.disturb_t = now
+        self._surge_until = max(self._surge_until, now + float(hold))
 
     def model(self):
         return {'g': round(float(self.g), 4), 'd': round(float(self.d), 4),

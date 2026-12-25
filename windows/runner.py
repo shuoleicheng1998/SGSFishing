@@ -236,6 +236,7 @@ class FishingRunner:
         self._phase('fight', '遛鱼')
         start = last_swing = time.perf_counter()
         last_burst = -1e9
+        burst_fails = 0
         last_version = -1
         ended_since = None
         while self.running:
@@ -256,16 +257,23 @@ class FishingRunner:
                     last_swing = t
                     work.drag(s['swing_p'], Direction.LEFT, self.drag_distance)
                     work.drag(s['swing_p'], Direction.RIGHT, self.drag_distance)
+                if snap['cy_progress'] < 0.90:
+                    burst_fails = 0
                 burst_ready = False
                 if s.get('burst_any_tension', True):
-                    burst_ready = snap['cy_progress'] >= 0.97
+                    # 张力逼近危险区时暂缓对收线键做上滑，待略回落再触发
+                    burst_max_force = min(self.ctl.ceiling + 0.04, 0.90)
+                    burst_ready = snap['cy_progress'] >= 0.97 and snap['force'] < burst_max_force
                 else:
                     mk = snap['marker']
                     burst_force = min(float(s['burst_force']), mk - 0.02) if mk else float(s['burst_force'])
-                    burst_ready = snap['cy_progress'] >= 0.99 and burst_force <= snap['force'] < 0.99
-                if burst_ready and t - last_burst > 1.2:
+                    burst_ready = snap['cy_progress'] >= 0.99 and burst_force <= snap['force'] < 0.92
+                burst_cd = 2.5 if burst_fails >= 2 else 1.2
+                if burst_ready and t - last_burst > burst_cd:
                     last_burst = t
+                    burst_fails += 1
                     work.drag(s['click'], Direction.UP, self.drag_distance)
+                    self.ctl.on_burst(time.perf_counter())
                     self.log(f"爆发！（能量 {round(snap['cy_progress'] * 100)}%，张力 {snap['force']:.2f}）")
                     self.timer.wait(0.1)
             else:

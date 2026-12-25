@@ -41,14 +41,15 @@ class MuMuController:
                 round(pos[1] + random.randint(-offset, offset)))
 
     def drag(self, start_pos, direction: Direction, distance=100):
-        """从 start_pos 沿 direction 滑动 distance 像素，方向带 ±3° 随机抖动，步长固定 1 像素"""
+        """从 start_pos 沿 direction 快速滑动 distance 像素，方向带 ±3° 随机抖动"""
         start_pos = self.coordinate.get_coordinate(*start_pos)
         (dx, dy) = direction.value
         angle = math.radians(random.uniform(-3, 3))
         move_x = distance * (dx * math.cos(angle) - dy * math.sin(angle))
         move_y = distance * (dx * math.sin(angle) + dy * math.cos(angle))
         end_pos = (round(start_pos[0] + move_x), round(start_pos[1] + move_y))
-        move_step_length = 1
+        # 按滑动距离分约 8 步完成，避免 scrcpy 步长=1 导致按住收线键慢拖 0.4~1.2s
+        move_step_length = max(8, int(round(distance / 8)))
         self._controller.control.swipe(start_pos[0], start_pos[1], end_pos[0], end_pos[1], move_step_length)
 
     def click(self, target_pos):

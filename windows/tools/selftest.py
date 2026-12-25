@@ -156,9 +156,9 @@ def test_control_encoding():
     client.parent.control_socket.chunks.clear()
     work.drag([0.5, 0.5], Direction.UP, 80)
     pts = points(client.parent.control_socket.chunks)
-    ok = (len(pts) >= 80 and abs(pts[0][0] - 400) <= 2 and abs(pts[0][1] - 224) <= 2
+    ok = (6 <= len(pts) <= 16 and abs(pts[0][0] - 400) <= 2 and abs(pts[0][1] - 224) <= 2
           and abs((pts[0][1] - pts[-1][1]) - 80) <= 1 and abs(pts[-1][0] - pts[0][0]) <= 80 * np.sin(np.radians(3)) + 1)
-    check('drag 向上滑动约 80 像素', ok, f'start={pts[0]} end={pts[-1]} n={len(pts)}')
+    check('drag 向上快速滑动约 80 像素', ok, f'start={pts[0]} end={pts[-1]} n={len(pts)}')
 
     client.parent.control_socket.chunks.clear()
     work.click_pixel(568, 380)
@@ -445,14 +445,19 @@ def test_tension_controller():
     check('实测模型 + 反复拉扯：增益估计不被带偏、张力维持在上限下', ctl.g < 0.06 and avg > 0.45 and max_x < 0.95,
           f'max={max_x:.3f} avg={avg:.3f} {ctl.model()}')
 
-    # 收鱼过场动画单帧跳 1.00 不污染 max_force，且 load_model 同步 g_hi
+    # 收鱼过场动画单帧跳 1.00 不污染 max_force，但会短暂停手防真实冲顶时继续补点，且 load_model 同步 g_hi
     c2 = TensionController(ceiling=0.84)
     c2.load_model({'g': 0.025, 'd': 0.18, 'L': 0.18, 'L_mean': 0.16})
     c2.on_frame(1.0, 0.78)
     c2.on_frame(1.03, 1.00)
-    check('过场单帧 1.00 不污染峰值，且 load_model 同步 g_hi',
-          abs(c2.max_force - 0.78) < 1e-9 and abs(c2.g_hi - 0.03125) < 1e-6,
+    check('过场单帧 1.00 不污染峰值并触发短暂冷静期，且 load_model 同步 g_hi',
+          abs(c2.max_force - 0.78) < 1e-9 and abs(c2.g_hi - 0.03125) < 1e-6
+          and c2.allow(1.08) is False and c2.allow(1.20) is True,
           f'max={c2.max_force} g_hi={c2.g_hi:.5f}')
+    c2.on_frame(1.24, 0.75)
+    c2.on_burst(1.25)
+    check('爆发上滑后进入 0.20s 冷静期，过后恢复',
+          c2.allow(1.35) is False and c2.allow(1.48) is True)
 
     # 逼近上限时发生单帧骤升 > 0.12：进入 0.14s 冷静期停手
     c3 = TensionController(ceiling=0.86, centered=True)
@@ -684,8 +689,26 @@ def test_ui_api():
 def test_bamboo_daily():
     import config
     from scrcpy import const
-    from bamboo_daily import BAMBOO_TEMPLATES, BambooVision, BambooDailyRunner
+    from unittest.mock import Mock
+    from bamboo_daily import BAMBOO_TEMPLATES, BambooVision, BambooDailyRunner, CakeDropTracker
     from cv_utils import cv_imread, get_path
+    tracker = CakeDropTracker()
+    vx = tracker.update(0, 'good', .5, .1)
+    check('居中首帧不盲放', vx is None and tracker.good_drop_delay(.5, vx, .5) is None)
+    check('远离或背离中心不放', tracker.good_drop_delay(.38, .5, .5) is None
+          and tracker.good_drop_delay(.46, -.5, .5) is None)
+    eta = tracker.good_drop_delay(.445, .5, .5)
+    check('定时投放命中中心', eta is not None and 0 < eta <= .045
+          and abs(.445 + .5 * (eta + tracker.lead) - .5) < 1e-9)
+    check('低帧率跨中心立即投放', tracker.good_drop_delay(.485, .5, .5) == 0.0)
+    vx = tracker.update(.05, 'good', .525, .1)
+    track = tracker.track.copy()
+    check('裁切帧不污染速度', vx is not None and tracker.update(.08, 'good', .72, .1) == vx
+          and tracker.track == track)
+    vx = tracker.update(.10, 'good', .505, .1)
+    check('折返重置轨迹和预测', tracker.track == [(.05, .525), (.10, .505)]
+          and tracker.prev_pred is None and vx is not None and abs(vx + .4) < 1e-9)
+
     check('竹筹模板', len(BAMBOO_TEMPLATES) == 25 and all(
         cv_imread(get_path('assets/'+n)) is not None for n in BAMBOO_TEMPLATES.values()))
     v = BambooVision(800, 450)
@@ -739,6 +762,16 @@ def test_bamboo_daily():
             return frames[name], version, time.perf_counter()
 
     settings = dict(config.default_settings(), region=(800, 450))
+    for page, label in [('cake_over', '结算动画吞点击后重试'), ('cake_mode', '经选模式页二次返回')]:
+        source = Replay('hub cake_mode cake_rules cake_play_bomb cake_play_bomb cake_over '+page+' hub')
+        runner = BambooDailyRunner(dict(settings, bamboo_match3=False, bamboo_claim_reward=False),
+                                   FakeClient((800, 450)), source)
+        runner._sleep = lambda seconds: runner._check()
+        runner._back = Mock(wraps=runner._back)
+        check(label, runner.run() == 'bamboo_done' and runner._back.call_count == 2
+              and runner._back.call_args_list[0].args[0] is frames['cake_over']
+              and runner._back.call_args_list[1].args[0] is frames[page] and runner._cached_hub is None)
+
     source = Replay('hub cake_mode cake_rules cake_play_190 cake_play_bomb cake_play_bomb cake_over '
                     'hub match3_page3 match3_page1 match3_page1 match3_board match3_board match3_victory '
                     'match3_page1 hub reward_cake reward_cake1 reward_match3 reward_match31 reward_match32 '

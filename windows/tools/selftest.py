@@ -356,6 +356,9 @@ def test_fish_vision():
 def test_result():
     from result import ResultDetector
     r = ResultDetector(800, 448)
+    tiny = np.zeros((10, 10, 3), dtype=np.uint8)
+    check('极小帧不识别结算框或鱼饵弹窗',
+          (r.detect(tiny), r.bait_empty(tiny), r.bait_use_buttons(tiny)) == ((None, None), False, []))
     for name, outcome, center in (('result_catch.png', 'caught', (568, 380)),
                                   ('result_broke.jpg', 'broke', (588, 380)),
                                   ('result_missed.jpg', 'missed', (588, 380))):

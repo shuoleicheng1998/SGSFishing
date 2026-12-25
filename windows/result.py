@@ -36,7 +36,10 @@ class ResultDetector:
             self.templates[key] = cv2.resize(img, size, interpolation=cv2.INTER_LINEAR)
 
     def _match(self, frame, key):
-        res = cv2.matchTemplate(frame, self.templates[key], cv2.TM_CCOEFF_NORMED)
+        tpl = self.templates[key]
+        if frame is None or frame.shape[0] < tpl.shape[0] or frame.shape[1] < tpl.shape[1]:
+            return 0.0, (0, 0)
+        res = cv2.matchTemplate(frame, tpl, cv2.TM_CCOEFF_NORMED)
         _, score, _, loc = cv2.minMaxLoc(res)
         return score, loc
 
@@ -45,7 +48,8 @@ class ResultDetector:
 
         outcome: 'caught' 上鱼 / 'broke' 断线 / 'missed' 脱钩 / 'ended' 有结算框但认不出是哪种
         """
-        if frame is None or frame.shape[0] < self.templates['again'].shape[0]:
+        if (frame is None or frame.shape[0] < self.templates['again'].shape[0]
+                or frame.shape[1] < self.templates['again'].shape[1]):
             return None, None
         score, loc = self._match(frame, 'again')
         if score < self.AGAIN_THRESHOLD:
@@ -71,6 +75,8 @@ class ResultDetector:
         if frame is None:
             return []
         tpl = self.templates['bait_use']
+        if frame.shape[0] < tpl.shape[0] or frame.shape[1] < tpl.shape[1]:
+            return []
         res = cv2.matchTemplate(frame, tpl, cv2.TM_CCOEFF_NORMED)
         th, tw = tpl.shape[:2]
         candidates = np.argwhere(res >= self.BAIT_THRESHOLD)

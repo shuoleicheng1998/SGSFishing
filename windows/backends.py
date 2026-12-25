@@ -858,7 +858,7 @@ class _WindowGrabber:
         if not self.u32.GetClientRect(self.hwnd, ctypes.byref(r)):
             return None
         w, h = int(r.right), int(r.bottom)
-        if w <= 0 or h <= 0:
+        if w < 320 or h < 180:
             return None
 
         if self._use_bitblt:

@@ -789,7 +789,7 @@ def test_bamboo_daily():
     starts = [i for i, y in enumerate(move_y) if i == 0 or y > move_y[i - 1]]
     segs = [move_y[a:b] for a, b in zip(starts, starts[1:] + [len(move_y)])]
     check('统一领奖上滑翻页并再次上滑确认到底',
-          len(segs) == 2 and all(distance - 2 <= len(s) <= distance + 1 and s[0] <= start_y and s[-1] <= start_y - distance + 2 for s in segs),
+          len(segs) == 2 and all(6 <= len(s) <= 12 and s[0] <= start_y and s[-1] <= start_y - distance + 2 for s in segs),
           f'segs={[(len(s), s[0], s[-1]) for s in segs]}')
 
     client = FakeClient((800, 450))

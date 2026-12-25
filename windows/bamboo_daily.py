@@ -190,7 +190,13 @@ class BambooVision:
         return self.match(f, 'reward_popup_title', (.48, .10, .86, .25))[1] is not None
 
     def is_hub(self, f):
-        return not self.is_reward_popup(f) and self.match(f, 'hub_title', (0, 0, .25, .14), .68)[1] is not None
+        if self.is_reward_popup(f):
+            return False
+        if self.match(f, 'hub_title', (0, 0, .25, .14), .68)[1] is not None:
+            return True
+        # 顶部全局播报遮挡左上角牌匾时，改用中部不受遮挡的入口牌确认大厅
+        return (self.match(f, 'entry_cake', (.48, .09, .63, .42), .72)[1] is not None
+                and self.match(f, 'entry_match3', (.23, .51, .39, .85), .72)[1] is not None)
 
     def is_cake_over(self, f):
         return self.match(f, 'cake_game_over', (.20, .15, .80, .55), .62)[1] is not None
@@ -205,10 +211,34 @@ class BambooVision:
         return self.match(f, 'match3_victory', (.33, .26, .67, .5))[1] is not None
 
     def is_match3_select(self, f):
-        return not self.is_reward_popup(f) and self.match(f, 'match3_title', (0, 0, .25, .14), .62)[1] is not None
+        if self.is_reward_popup(f):
+            return False
+        if self.match(f, 'match3_title', (0, 0, .25, .14), .62)[1] is not None:
+            return True
+        # 顶部全局播报遮挡左上角标题时，改用中部不受遮挡的选关元素确认页面
+        return (self.match(f, 'match3_prev', (.05, .34, .17, .60), .68)[1] is not None
+                or self.match(f, 'match3_level1', (.17, .22, .30, .42), .72)[1] is not None)
 
     def find_reward_button(self, f):
-        return self.match(f, 'btn_reward', (.42, 0, .69, .12), .65)[1]
+        pt = self.match(f, 'btn_reward', (.42, 0, .69, .12), .65)[1]
+        if pt is not None:
+            return pt
+        # 顶部全局播报常遮挡「领奖」按钮上半截，回退匹配按钮下半截并还原中心点
+        tpl = self.templates['btn_reward']
+        h, w = tpl.shape[:2]
+        cut = h // 2
+        if cut < 4 or h - cut < 4:
+            return None
+        x, y, r, b = self._rect((.42, .03, .69, .12))
+        roi = f[y:b, x:r]
+        sub = tpl[cut:, :]
+        if roi.shape[0] < sub.shape[0] or roi.shape[1] < sub.shape[1]:
+            return None
+        scores = cv2.matchTemplate(roi, sub, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (i, j) = cv2.minMaxLoc(scores)
+        if score >= .66:
+            return (x + i + w // 2, y + j - cut + h // 2)
+        return None
 
     def find_confirm_button(self, f):
         return self.match(f, 'btn_confirm', (.50, .50, .72, .68), .72)[1]
@@ -667,7 +697,9 @@ class BambooDailyRunner:
                 btn = self.vision.find_reward_button(hub)
                 if not btn:
                     raise TimeoutError('未确认大厅领奖按钮')
-                if self.vision.has_reward_red_dot(hub, btn) or any(s['status'] == 'done' for s in self.steps[:2]):
+                if (self.vision.has_reward_red_dot(hub, btn)
+                        or any(s['status'] == 'done' for s in self.steps[:2])
+                        or all(s['status'] == 'skipped' for s in self.steps[:2])):
                     self._claim_rewards(hub)
                 else:
                     self.steps[2].update(status='done', detail='暂无可领奖励')

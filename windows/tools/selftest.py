@@ -713,13 +713,15 @@ def test_bamboo_daily():
         cv_imread(get_path('assets/'+n)) is not None for n in BAMBOO_TEMPLATES.values()))
     v = BambooVision(800, 450)
     frames = {name: sample('bamboo/'+name+'.jpg') for name in (
-        'hub', 'cake_mode', 'cake_rules', 'cake_play_0', 'cake_play_190', 'cake_play_bad', 'cake_play_bomb',
+        'hub', 'hub_banner', 'cake_mode', 'cake_rules', 'cake_play_0', 'cake_play_190', 'cake_play_bad', 'cake_play_bomb',
         'cake_over', 'match3_page1', 'match3_page3', 'match3_board', 'match3_victory', 'reward_cake', 'reward_confirm',
         'reward_match3', 'reward_hub_claimed')}
     for name, key in [('hub', 'entry_cake'), ('hub', 'entry_match3'), ('cake_mode', 'cake_normal_mode'),
                       ('cake_rules', 'cake_continue'), ('match3_page1', 'match3_level1'), ('match3_page3', 'match3_prev')]:
         check('竹筹入口 '+key, v.match(frames[name], key)[1] is not None)
     check('闲趣百市与结算', v.is_hub(frames['hub']) and v.is_cake_over(frames['cake_over']))
+    check('顶部播报遮挡下仍识别大厅与领奖按钮',
+          v.is_hub(frames['hub_banner']) and v.find_reward_button(frames['hub_banner']) is not None)
     for name, red in [('hub', False), ('cake_over', True)]:
         f = frames[name]
         btn = v.find_reward_button(f)
@@ -740,6 +742,12 @@ def test_bamboo_daily():
           and v.find_confirm_button(frames['reward_cake']) is None)
     check('选关与胜利', v.is_match3_select(frames['match3_page1']) and v.is_match3_select(frames['match3_page3'])
           and v.is_match3_victory(frames['match3_victory']))
+    banner_p1 = frames['match3_page1'].copy()
+    banner_p3 = frames['match3_page3'].copy()
+    banner_p1[:22, :] = 0
+    banner_p3[:22, :] = 0
+    check('顶部播报遮挡下仍识别主公爱消除选关页',
+          v.is_match3_select(banner_p1) and v.is_match3_select(banner_p3))
     board = v.read_match3_board(frames['match3_board'])
     expected = [[None if ch == '.' else ch for ch in row] for row in
                 ('.BGYYB.', 'BOBYGOB', 'BYOBBYG', 'RRYGGOR', 'YBBYRYB', 'BGOGORB', '.BRBYB.')]

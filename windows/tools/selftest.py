@@ -708,6 +708,12 @@ def test_bamboo_daily():
     vx = tracker.update(.10, 'good', .505, .1)
     check('折返重置轨迹和预测', tracker.track == [(.05, .525), (.10, .505)]
           and tracker.prev_pred is None and vx is not None and abs(vx + .4) < 1e-9)
+    check('帧龄补偿后立即投放', tracker.good_drop_delay(.445, .5, .5, age=.03) == 0.0)
+    check('异常跳变清空速度和预测', tracker.update(.12, 'good', .60, .1) is None
+          and tracker.track == [(.12, .60)] and not tracker.ready()
+          and tracker.last_vx is None and tracker.prev_pred is None)
+    check('帧龄补偿后离塔过远仍不放', tracker.good_drop_delay(.38, .5, .5, age=.08) is None
+          and abs(tracker.prev_pred - .46) < 1e-9)
 
     check('竹筹模板', len(BAMBOO_TEMPLATES) == 26 and all(
         cv_imread(get_path('assets/'+n)) is not None for n in BAMBOO_TEMPLATES.values()))

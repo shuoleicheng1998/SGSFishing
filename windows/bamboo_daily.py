@@ -83,10 +83,16 @@ class CakeDropTracker:
         if self.track and t - self.track[-1][0] > .25:
             self.track = []
             self.last_vx = self.prev_pred = None
-        clipped = x - width / 2 <= .305 or x + width / 2 >= .755
+        clipped = x - width / 2 <= .305 or x + width / 2 >= .715
         if clipped:
             return self.last_vx
         if not self.track or t > self.track[-1][0]:
+            if self.track:
+                t0, x0 = self.track[-1]
+                if abs((x - x0) / (t - t0)) > 1.15:
+                    self.track = [(t, x)]
+                    self.last_vx = self.prev_pred = None
+                    return None
             if len(self.track) >= 2:
                 prev_dx = self.track[-1][1] - self.track[-2][1]
                 cur_dx = x - self.track[-1][1]
@@ -100,29 +106,35 @@ class CakeDropTracker:
         dt = self.track[-1][0] - self.track[0][0]
         if dt < .025:
             return None
-        raw = max(-1.5, min(1.5, (self.track[-1][1] - self.track[0][1]) / dt))
+        raw = max(-.95, min(.95, (self.track[-1][1] - self.track[0][1]) / dt))
         vx = raw
         if self.last_vx is not None and self.last_vx * raw > 0:
             vx = .4 * self.last_vx + .6 * raw
         self.last_vx = vx
         return vx
 
-    def good_drop_delay(self, x, vx, center):
-        """返回投放前等待秒数，None 表示继续观测。"""
+    def ready(self):
+        return len(self.track) >= 3 or (len(self.track) >= 2 and self.track[-1][0] - self.track[0][0] >= .06)
+
+    def good_drop_delay(self, x, vx, center, age=0.0):
+        """按采集至今的秒数 age 补偿，返回投放前等待秒数，None 表示继续观测。"""
         if vx is None:
             self.prev_pred = None
             return None
-        x_pred = x + vx * self.lead
+        eff_lead = self.lead + max(0.0, min(float(age), .08))
+        x_pred = x + vx * eff_lead
         prev_pred, self.prev_pred = self.prev_pred, x_pred
         if abs(vx) < .03:
             return 0.0 if abs(x_pred - center) <= .008 else None
+        if abs(x - center) > max(.09, abs(vx) * (eff_lead + .06)):
+            return None
         if (prev_pred is not None and (prev_pred - center) * (x_pred - center) <= 0
-                and abs(x_pred - center) <= .04):
+                and center - .025 <= x_pred <= center + .025):
             return 0.0
         if abs(x_pred - center) <= .008:
             return 0.0
-        eta = (center - x) / vx - self.lead
-        return eta if 0 < eta <= .045 else None
+        eta = (center - x) / vx - eff_lead
+        return eta if 0 < eta <= .055 else None
 
 
 class BambooVision:
@@ -269,7 +281,7 @@ class BambooVision:
         return None
 
     def detect_cake_hook(self, frame):
-        rect = (.24, .035, .76, .220)
+        rect = (.24, .042, .72, .215)
         h, s, v = cv2.split(cv2.cvtColor(self._roi(frame, rect), cv2.COLOR_BGR2HSV))
         purple = (h >= 115) & (h <= 165) & (s >= 65) & (v >= 95)
         teal = (h >= 72) & (h <= 105) & (s >= 95) & (v >= 80) & (v <= 220)
@@ -530,8 +542,8 @@ class BambooDailyRunner:
                             progress = now
                         released = now, kind, x
                         tracker.reset()
-                else:
-                    delay = tracker.good_drop_delay(x, vx, center)
+                elif tracker.ready():
+                    delay = tracker.good_drop_delay(x, vx, center, age=perf_counter() - self.frame_time)
                     if delay is not None:
                         if delay > 0:
                             self._sleep(delay)

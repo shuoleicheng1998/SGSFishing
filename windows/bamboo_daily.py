@@ -11,7 +11,7 @@ from cv_utils import cv_imread, get_path
 BASE_W, BASE_H = 800, 450
 BAMBOO_TEMPLATES = {k: f'bamboo/{k}.png' for k in (
     'hub_title', 'entry_cake', 'entry_match3', 'btn_reward', 'btn_back', 'reward_popup_title',
-    'btn_claim', 'cake_normal_mode', 'cake_continue', 'cake_catch_btn', 'cake_game_over',
+    'btn_claim', 'btn_confirm', 'cake_normal_mode', 'cake_continue', 'cake_catch_btn', 'cake_game_over',
     'match3_title', 'match3_prev', 'match3_level1', 'match3_victory',
     *(f'digit_{i}' for i in range(10)))}
 BOARD_RECT = (.330, .053, .723, .751)
@@ -210,6 +210,9 @@ class BambooVision:
     def find_reward_button(self, f):
         return self.match(f, 'btn_reward', (.42, 0, .69, .12), .65)[1]
 
+    def find_confirm_button(self, f):
+        return self.match(f, 'btn_confirm', (.50, .50, .72, .68), .72)[1]
+
     def has_reward_red_dot(self, frame, btn_center):
         x, y = btn_center
         roi = self._roi(frame, (x/self.w+.018, max(0, y/self.h-.045), x/self.w+.045, y/self.h))
@@ -407,7 +410,13 @@ class BambooDailyRunner:
                 self._click(points[0])
                 claimed_count += 1
                 self._sleep(.45)
-                f = self._wait(v.is_reward_popup, '领奖弹窗已消失')
+                f = self._wait(lambda frame: v.find_confirm_button(frame) or v.is_reward_popup(frame), '领奖弹窗已消失')
+                confirm = v.find_confirm_button(f)
+                if confirm:
+                    self._click(confirm)
+                    self._sleep(.45)
+                    f = self._wait(lambda frame: not v.find_confirm_button(frame) and v.is_reward_popup(frame),
+                                   '领奖确认弹窗未关闭')
                 points = v.find_all(f, 'btn_claim', area)
             if points:
                 self.log('领取已达 8 次，仍有未领取奖励')
@@ -528,15 +537,25 @@ class BambooDailyRunner:
     def _select_level(self, f):
         v = self.vision
         area = (.17, .22, .30, .42)
-        prev = (.06, .35, .16, .58)
-        for page in range(11):
-            arrow = v.match(f, 'match3_prev', prev)[1]
-            level = v.match(f, 'match3_level1', area, .80)[1]
+        prev = (.05, .34, .17, .60)
+        for page in range(20):
+            arrow = v.match(f, 'match3_prev', prev, .62)[1]
+            level = v.match(f, 'match3_level1', area, .70)[1]
+            if not arrow and not level:
+                # 刚进选关页或翻页过渡时标题先出、箭头/关卡可能仍在淡入：短等新帧再判定
+                deadline = perf_counter() + 1.2
+                while perf_counter() < deadline:
+                    self._sleep(.10)
+                    f = self._frame()
+                    arrow = v.match(f, 'match3_prev', prev, .62)[1]
+                    level = v.match(f, 'match3_level1', area, .70)[1]
+                    if arrow or level:
+                        break
             if level and not arrow:
                 self._click(level)
                 self._sleep(.55)
                 return
-            if not arrow or page == 10:
+            if not arrow or page == 19:
                 break
             before = v._roi(f, area)
             self._click(arrow)

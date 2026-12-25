@@ -709,13 +709,13 @@ def test_bamboo_daily():
     check('折返重置轨迹和预测', tracker.track == [(.05, .525), (.10, .505)]
           and tracker.prev_pred is None and vx is not None and abs(vx + .4) < 1e-9)
 
-    check('竹筹模板', len(BAMBOO_TEMPLATES) == 25 and all(
+    check('竹筹模板', len(BAMBOO_TEMPLATES) == 26 and all(
         cv_imread(get_path('assets/'+n)) is not None for n in BAMBOO_TEMPLATES.values()))
     v = BambooVision(800, 450)
     frames = {name: sample('bamboo/'+name+'.jpg') for name in (
         'hub', 'cake_mode', 'cake_rules', 'cake_play_0', 'cake_play_190', 'cake_play_bad', 'cake_play_bomb',
-        'cake_over', 'match3_page1', 'match3_page3', 'match3_board', 'match3_victory', 'reward_cake', 'reward_match3',
-        'reward_hub_claimed')}
+        'cake_over', 'match3_page1', 'match3_page3', 'match3_board', 'match3_victory', 'reward_cake', 'reward_confirm',
+        'reward_match3', 'reward_hub_claimed')}
     for name, key in [('hub', 'entry_cake'), ('hub', 'entry_match3'), ('cake_mode', 'cake_normal_mode'),
                       ('cake_rules', 'cake_continue'), ('match3_page1', 'match3_level1'), ('match3_page3', 'match3_prev')]:
         check('竹筹入口 '+key, v.match(frames[name], key)[1] is not None)
@@ -736,6 +736,8 @@ def test_bamboo_daily():
               and len(v.find_all(f, 'btn_claim')) == count)
     f = frames['reward_hub_claimed']
     check('已领取卡片不误报', v.is_reward_popup(f) and v.find_all(f, 'btn_claim') == [])
+    check('领奖二次确认弹窗', v.find_confirm_button(frames['reward_confirm']) is not None
+          and v.find_confirm_button(frames['reward_cake']) is None)
     check('选关与胜利', v.is_match3_select(frames['match3_page1']) and v.is_match3_select(frames['match3_page3'])
           and v.is_match3_victory(frames['match3_victory']))
     board = v.read_match3_board(frames['match3_board'])
@@ -774,7 +776,7 @@ def test_bamboo_daily():
 
     source = Replay('hub cake_mode cake_rules cake_play_190 cake_play_bomb cake_play_bomb cake_over '
                     'hub match3_page3 match3_page1 match3_page1 match3_board match3_board match3_victory '
-                    'match3_page1 hub reward_cake reward_cake1 reward_match3 reward_match31 reward_match32 '
+                    'match3_page1 hub reward_cake reward_confirm reward_cake1 reward_match3 reward_match31 reward_match32 '
                     'reward_match32 hub')
     logs = []
     client = FakeClient((800, 450))

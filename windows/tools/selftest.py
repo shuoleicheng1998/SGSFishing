@@ -700,10 +700,10 @@ def test_bamboo_daily():
     check('居中首帧不盲放', vx is None and tracker.good_drop_delay(.5, vx, .5) is None)
     check('远离或背离中心不放', tracker.good_drop_delay(.38, .5, .5) is None
           and tracker.good_drop_delay(.46, -.5, .5) is None)
-    eta = tracker.good_drop_delay(.445, .5, .5)
-    check('定时投放命中中心', eta is not None and 0 < eta <= .045
-          and abs(.445 + .5 * (eta + tracker.lead) - .5) < 1e-9)
-    check('低帧率跨中心立即投放', tracker.good_drop_delay(.485, .5, .5) == 0.0)
+    eta = tracker.good_drop_delay(.406, .5, .5)
+    check('定时投放命中中心', eta is not None and .055 < eta <= .06
+          and abs(.406 + .5 * (eta + tracker.lead) - .5) < 1e-9)
+    check('低帧率跨中心立即投放', tracker.good_drop_delay(.45, .5, .5) == 0.0)
     vx = tracker.update(.05, 'good', .525, .1)
     track = tracker.track.copy()
     check('裁切帧不污染速度', vx is not None and tracker.update(.08, 'good', .72, .1) == vx
@@ -711,12 +711,19 @@ def test_bamboo_daily():
     vx = tracker.update(.10, 'good', .505, .1)
     check('折返重置轨迹和预测', tracker.track == [(.05, .525), (.10, .505)]
           and tracker.prev_pred is None and vx is not None and abs(vx + .4) < 1e-9)
-    check('帧龄补偿后立即投放', tracker.good_drop_delay(.445, .5, .5, age=.03) == 0.0)
+    check('帧龄补偿后立即投放', tracker.good_drop_delay(.42, .5, .5, age=.03) == 0.0)
     check('异常跳变清空速度和预测', tracker.update(.12, 'good', .60, .1) is None
           and tracker.track == [(.12, .60)] and not tracker.ready()
           and tracker.last_vx is None and tracker.prev_pred is None)
-    check('帧龄补偿后离塔过远仍不放', tracker.good_drop_delay(.38, .5, .5, age=.08) is None
-          and abs(tracker.prev_pred - .46) < 1e-9)
+    check('帧龄补偿后离中心过远仍不放', tracker.good_drop_delay(.36, .5, .5, age=.08) is None
+          and abs(tracker.prev_pred - .465) < 1e-9)
+    check('中心区不放', not tracker.should_drop_outside(.50, .4))
+    check('外侧向外飞或速度未知立即放', tracker.should_drop_outside(.66, .4)
+          and tracker.should_drop_outside(.34, None))
+    check('高速回飞进入塔区不放', not tracker.should_drop_outside(.66, -.5))
+    check('低速回飞仍在外侧则放', tracker.should_drop_outside(.70, -.2))
+    check('帧龄补偿后回飞进入塔区不放', tracker.should_drop_outside(.69, -.2)
+          and not tracker.should_drop_outside(.69, -.2, age=.08))
 
     check('竹筹模板', len(BAMBOO_TEMPLATES) == 26 and all(
         cv_imread(get_path('assets/'+n)) is not None for n in BAMBOO_TEMPLATES.values()))

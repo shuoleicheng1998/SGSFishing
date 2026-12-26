@@ -19,6 +19,8 @@ CELLS = [(r, c) for r in range(7) for c in range(7) if r not in (0, 6) or c not 
 TASKS = (('cake', '节节糕升'), ('match3', '主公爱消除'), ('claim_reward', '每日领奖'))
 BACK = (.93, 0, 1, .15)
 CATCH = (.79, .66, .99, .99)
+CAKE_CENTER_X = .50
+CAKE_OUTER_MARGIN = .155
 
 
 def match3_cell_rel(r, c):
@@ -62,7 +64,7 @@ def find_best_match3_move(board):
 
 
 class CakeDropTracker:
-    def __init__(self, lead=.08):
+    def __init__(self, lead=.13):
         self.lead = lead
         self.reset()
 
@@ -100,7 +102,7 @@ class CakeDropTracker:
                     self.track = [self.track[-1]]
                     self.last_vx = self.prev_pred = None
             self.track.append((t, x))
-            self.track = self.track[-5:]
+            self.track = self.track[-3:]
         if len(self.track) < 2:
             return None
         dt = self.track[-1][0] - self.track[0][0]
@@ -109,7 +111,7 @@ class CakeDropTracker:
         raw = max(-.95, min(.95, (self.track[-1][1] - self.track[0][1]) / dt))
         vx = raw
         if self.last_vx is not None and self.last_vx * raw > 0:
-            vx = .4 * self.last_vx + .6 * raw
+            vx = .25 * self.last_vx + .75 * raw
         self.last_vx = vx
         return vx
 
@@ -134,7 +136,18 @@ class CakeDropTracker:
         if abs(x_pred - center) <= .008:
             return 0.0
         eta = (center - x) / vx - eff_lead
-        return eta if 0 < eta <= .055 else None
+        return eta if 0 < eta <= .06 else None
+
+    def should_drop_outside(self, x, vx, center=CAKE_CENTER_X, margin=CAKE_OUTER_MARGIN, age=0.0):
+        """外侧物品向中心回飞时，补偿帧龄和投放延迟后仍在外侧才放。"""
+        if abs(x - center) < margin:
+            return False
+        v_eff = vx or 0.0
+        if (x - center) * v_eff >= 0:
+            return True
+        eff_lead = self.lead + max(0.0, min(float(age), .08))
+        x_pred = x + v_eff * eff_lead
+        return abs(x_pred - center) >= margin
 
 
 class BambooVision:
@@ -528,13 +541,10 @@ class BambooDailyRunner:
                 if now - released[0] >= cooldown and (kind != released[1] or abs(x-released[2]) > .08):
                     released = None
             if released is None:
-                center, left, right = v.detect_cake_tower_x(f)
-                outside = x < left-width*.50 or x > right+width*.50
+                age = perf_counter() - self.frame_time
                 if fast or kind in ('bad', 'bomb'):
-                    # 靠边时物品会被识别区裁切，转向前在安全外侧释放。
-                    v_eff = vx or 0.0
-                    drop = outside and (x < .32 or x > .68 or (x-center)*v_eff <= 0)
-                    if not drop and fast and now - progress > 4.0 and abs(x-center) > .12:
+                    drop = tracker.should_drop_outside(x, vx, CAKE_CENTER_X, CAKE_OUTER_MARGIN, age=age)
+                    if not drop and fast and now - progress > 4.0 and abs(x - CAKE_CENTER_X) > .12:
                         drop = True
                     if drop:
                         self._click(catch)
@@ -543,7 +553,7 @@ class BambooDailyRunner:
                         released = now, kind, x
                         tracker.reset()
                 elif tracker.ready():
-                    delay = tracker.good_drop_delay(x, vx, center, age=perf_counter() - self.frame_time)
+                    delay = tracker.good_drop_delay(x, vx, CAKE_CENTER_X, age=age)
                     if delay is not None:
                         if delay > 0:
                             self._sleep(delay)
